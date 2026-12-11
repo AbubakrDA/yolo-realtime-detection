@@ -1,0 +1,31 @@
+services:
+  yolo-realtime-detection:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8501:8501"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./weights:/app/weights:ro
+      - ./results:/app/results
+      - ./data/samples:/app/data/samples:ro
+    restart: unless-stopped
+  yolo-realtime-detection-gpu:
+    profiles: ["gpu"]
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu
+    ports:
+      - "8501:8501"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./weights:/app/weights:ro
+      - ./results:/app/results
+      - ./data/samples:/app/data/samples:ro
+    gpus: all
+    restart: unless-stopped

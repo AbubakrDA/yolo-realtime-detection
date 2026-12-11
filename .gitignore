@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local configuration and model weights
+.env
+.cache/
+*.pt
+*.onnx
+weights/*
+!weights/.gitkeep
+
+# Results and generated assets
+results/*
+!results/.gitkeep
+data/samples/*
+!data/samples/.gitkeep
+docs/images/*
+!docs/images/.gitkeep
+!docs/images/demo.gif
+runs/
+*.mp4
+*.avi
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

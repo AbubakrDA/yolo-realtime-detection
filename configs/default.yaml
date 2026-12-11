@@ -1,0 +1,22 @@
+title: YOLO Real-Time Detection
+host: 0.0.0.0
+port: 8501
+max_upload_mb: 500
+seed: 42
+default_model: yolo26n.pt
+inference:
+  model_path: yolo26n.pt
+  confidence: 0.25
+  iou: 0.45
+  imgsz: 640
+  device: auto
+  classes: null
+  max_det: 300
+  half: false
+  tracking: false
+  tracker: bytetrack
+benchmark:
+  warmup_runs: 5
+  timed_runs: 100
+  seed: 42
+  output_dir: results/benchmarks

@@ -1,0 +1,12 @@
+ultralytics==8.4.234
+streamlit==1.68.0
+streamlit-webrtc==0.79.1
+av==19.0.2
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+pandas==3.1.2
+plotly==7.2.0
+PyYAML==6.0.4
+pydantic==2.14.4
+pydantic-settings==2.16.4
+loguru==0.8.0

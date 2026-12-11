@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yolo-realtime-detection"
+version = "0.1.0"
+description = "Real-time YOLO detection and reproducible model benchmarking"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = { text = "AGPL-3.0-or-later" }
+authors = [{ name = "YOLO Real-Time Detection contributors" }]
+dependencies = [
+  "ultralytics==8.4.234",
+  "streamlit==1.68.0",
+  "streamlit-webrtc==0.79.1",
+  "av==19.0.2",
+  "opencv-python-headless==5.1.0.95",
+  "numpy==2.5.5",
+  "pandas==3.1.2",
+  "plotly==7.2.0",
+  "PyYAML==6.0.4",
+  "pydantic==2.14.4",
+  "pydantic-settings==2.16.4",
+  "loguru==0.8.0",
+]
+
+[project.optional-dependencies]
+onnx = ["onnxruntime==1.32.0"]
+youtube = ["yt-dlp==2026.12.6"]
+dev = [
+  "pytest==9.2.0",
+  "pytest-cov==7.1.0",
+  "ruff==0.17.7",
+  "black==26.12.0",
+  "mypy==2.4.1",
+  "pre-commit==4.7.0",
+]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "app", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/yolo_rt", "scripts"]
+strict = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+exclude = ["tests", "app"]
+
+[[tool.mypy.overrides]]
+module = ["cv2.*", "av.*", "ultralytics.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=yolo_rt --cov-report=term-missing --cov-fail-under=70"
+pythonpath = ["src", "."]
