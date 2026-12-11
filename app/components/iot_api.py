@@ -46,5 +46,7 @@ def require_iot_mode() -> bool:
     """Show a short explanation and disable fleet controls in standalone mode."""
     if os.getenv("MODE", "standalone").strip().lower() == "iot":
         return True
-    st.info("This page is available in IoT mode. Set `MODE=iot` and configure `API_URL` and `API_KEY`.")
+    st.info(
+        "This page is available in IoT mode. Set `MODE=iot` and configure `API_URL` and `API_KEY`."
+    )
     return False

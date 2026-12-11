@@ -26,9 +26,7 @@ class OfflineBuffer:
                 )
                 """
             )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS mqtt_queue_created ON mqtt_queue(id)"
-            )
+            connection.execute("CREATE INDEX IF NOT EXISTS mqtt_queue_created ON mqtt_queue(id)")
 
     def enqueue(self, topic: str, payload: bytes | str, qos: int = 1, retain: bool = False) -> int:
         """Persist a message and return its queue ID."""

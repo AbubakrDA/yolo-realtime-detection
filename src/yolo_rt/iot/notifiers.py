@@ -1,6 +1,7 @@
 """Optional asynchronous Telegram, SMTP, and generic webhook notifiers."""
 
 import asyncio
+import os
 import smtplib
 from abc import ABC, abstractmethod
 from email.message import EmailMessage
@@ -128,6 +129,41 @@ class NotifierManager:
         for notifier, result in zip(self.notifiers, results, strict=True):
             if isinstance(result, BaseException):
                 logger.error("Notifier {} failed: {}", type(notifier).__name__, result)
+
+    @classmethod
+    def from_environment(cls) -> "NotifierManager":
+        """Create enabled notifiers from environment-only credentials."""
+        notifiers: list[Notifier] = []
+        telegram_token = os.getenv("TELEGRAM_BOT_TOKEN")
+        telegram_chat = os.getenv("TELEGRAM_CHAT_ID")
+        if telegram_token or telegram_chat:
+            if not telegram_token or not telegram_chat:
+                raise ValueError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together")
+            notifiers.append(TelegramNotifier(telegram_token, telegram_chat))
+
+        smtp_host = os.getenv("SMTP_HOST")
+        smtp_sender = os.getenv("SMTP_FROM")
+        smtp_recipient = os.getenv("SMTP_TO")
+        if smtp_host or smtp_sender or smtp_recipient:
+            if not smtp_host or not smtp_sender or not smtp_recipient:
+                raise ValueError("SMTP_HOST, SMTP_FROM, and SMTP_TO must be configured together")
+            notifiers.append(
+                EmailNotifier(
+                    host=smtp_host,
+                    port=int(os.getenv("SMTP_PORT", "587")),
+                    sender=smtp_sender,
+                    recipient=smtp_recipient,
+                    username=os.getenv("SMTP_USERNAME"),
+                    password=os.getenv("SMTP_PASSWORD"),
+                    start_tls=os.getenv("SMTP_START_TLS", "true").strip().lower()
+                    in {"true", "1", "yes"},
+                )
+            )
+
+        webhook_url = os.getenv("ALERT_WEBHOOK_URL")
+        if webhook_url:
+            notifiers.append(WebhookNotifier(webhook_url, os.getenv("ALERT_WEBHOOK_SECRET")))
+        return cls(notifiers)
 
 
 def _format_event(event: EdgeEvent) -> str:

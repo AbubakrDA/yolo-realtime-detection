@@ -1,5 +1,6 @@
 """Deterministic inference benchmark runner and environment capture."""
 
+import csv
 import importlib.metadata
 import json
 import platform
@@ -11,7 +12,6 @@ from typing import Any
 
 import cv2
 import numpy as np
-import pandas as pd
 from loguru import logger
 
 from yolo_rt.config import InferenceConfig
@@ -105,7 +105,11 @@ class BenchmarkRunner:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         csv_path = destination / f"{stamp}.csv"
         metadata_path = destination / f"{stamp}.json"
-        pd.DataFrame(rows).to_csv(csv_path, index=False)
+        fieldnames = list(dict.fromkeys(key for row in rows for key in row))
+        with csv_path.open("w", encoding="utf-8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
         metadata = {
             "timestamp_utc": datetime.now(UTC).isoformat(),
             "config": config,

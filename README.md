@@ -7,7 +7,8 @@
 A polished Streamlit demo and reproducible research tool for real-time object
 detection with Ultralytics YOLO. It includes browser WebRTC webcam inference,
 image/video workflows, object tracking, exports, and deterministic model/format
-benchmarks.
+benchmarks. Set `MODE=standalone` to keep the original single-node workflows;
+set `MODE=iot` to use the fleet dashboard.
 
 > **Demo media:** add a short screen recording at
 > [`docs/images/demo.gif`](docs/images/demo.gif). Large demo media is not stored
@@ -37,25 +38,117 @@ benchmarks.
   pytest tests use small NumPy images and model doubles, avoiding weight
   downloads in ordinary CI.
 
+## IoT Mode
+
+IoT Mode extends the detector to multi-camera edge agents, spatial alert rules,
+durable offline MQTT event buffering, a validated MQTT API, a FastAPI control
+plane, InfluxDB/Grafana telemetry, and authenticated fleet pages for devices,
+zones, events, and OTA commands. The edge agent publishes compact detection
+metadata (not video frames); an event may include a configured size-capped JPEG
+snapshot.
+
+### One-command local demo
+
+Prerequisites: Docker Desktop / Docker Compose v2 and Python. Windows
+PowerShell:
+
+```powershell
+.\scripts\iot_up.ps1
+```
+
+Or, with GNU Make:
+
+```bash
+make iot-up
+```
+
+The bootstrap creates random local API/Influx/Grafana credentials in ignored
+`.env` without replacing supplied values. Compose starts Mosquitto, InfluxDB,
+Grafana, MQTT ingest, the API, IoT dashboard, and a simulated edge camera. The
+simulator reads `data/samples/demo.mp4` when present and otherwise generates a
+moving synthetic scene, so the first run needs no model download or camera.
+Open [the dashboard](http://localhost:8501) and choose **Devices** or **Events**.
+The deployment guide covers Grafana, credentials, cameras, troubleshooting, and
+the production broker checklist.
+
+The local demo's Mosquitto listener is intentionally anonymous but only binds
+host loopback. It is not a production profile. For deployed networks, configure
+broker ACLs and TLS, rotate credentials, and restrict OTA download hosts.
+
+### IoT dashboard pages
+
+- **Devices:** review each node's online state, last heartbeat, CPU/RAM/GPU,
+  temperature, FPS, cameras, and model version.
+- **Zones Editor:** draw a polygon or crossing line over the latest available
+  alert snapshot (or a coordinate canvas), save the validated rule, and
+  optionally publish a `reload_rules` command.
+- **Events:** filter the retained alert log, inspect bounded snapshots, and
+  export event rows as CSV.
+- **Remote Control:** send allow-listed inference, model, restart, and rules
+  commands; inspect their success/error acknowledgements.
+
+### Optional IoT dependencies and services
+
+```powershell
+python -m pip install -e ".[edge,server,dashboard,dev]"
+```
+
+The `edge` extra provides MQTT, device health, geometry, and HTTP client support;
+`server` provides FastAPI, Uvicorn, MQTT, and InfluxDB; `dashboard` adds the
+polygon drawing canvas. Telegram can be installed separately with
+`python -m pip install -e ".[alerts]"`. Backend services run separately:
+
+```powershell
+uvicorn services.api.main:app --host 127.0.0.1 --port 8000
+python -m services.ingest.main
+python scripts/simulate_devices.py --devices 3 --mqtt-host localhost
+```
+
+For a physical Linux edge node, edit `configs/edge.yaml` and the rules YAML, then
+use `deploy/edge/install_rpi.sh` or `deploy/edge/install_jetson.sh`. Export
+device-optimized models with `scripts/export_edge.py --profile jetson-orin-nano`.
+Use an externally provided API key (`API_KEY`) and set `OTA_ALLOWED_HOSTS` on
+the edge before permitting remote weight downloads.
+
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Browser[Browser] -->|WebRTC| Live[Live Webcam page]
-    Upload[Images / videos / stream URL] --> UI[Streamlit pages]
-    Live --> Processor[VideoProcessor]
-    UI --> Detector[Detector]
-    Processor --> Detector
-    Detector --> YOLO[Ultralytics YOLO]
-    YOLO --> Results[Typed detections]
-    Results --> Annotator[OpenCV annotation]
-    Results --> Exports[CSV / JSON / MP4]
-    CLI[Benchmark CLI / UI] --> Runner[BenchmarkRunner]
-    Runner --> Detector
-    Runner --> Output[CSV + config/environment JSON]
+    subgraph Standalone["MODE=standalone"]
+        Browser[Browser] -->|WebRTC| Live[Live Webcam page]
+        Upload[Images / videos / stream URL] --> UI[Streamlit pages 1–5]
+        Live --> Processor[VideoProcessor]
+        UI --> Detector[Detector]
+        Processor --> Detector
+        Detector --> YOLO[Ultralytics YOLO]
+        YOLO --> Results[Typed detections]
+        Results --> Annotator[OpenCV annotation]
+        Results --> Exports[CSV / JSON / MP4]
+        CLI[Benchmark CLI / UI] --> Runner[BenchmarkRunner]
+        Runner --> Detector
+        Runner --> Output[CSV + config/environment JSON]
+    end
+    subgraph IoT["MODE=iot"]
+        Cameras[USB / CSI / RTSP / ESP32-CAM] --> Edge[Edge Agent: YOLO + rules]
+        Edge -->|QoS 0 detections, QoS 1 events| MQTT[Mosquitto]
+        Edge -->|heartbeat + LWT| MQTT
+        Edge -->|offline SQLite replay| MQTT
+        MQTT --> Ingest[Ingest service]
+        Ingest --> SQLite[(SQLite query index)]
+        Ingest --> Influx[(InfluxDB 2.x)]
+        SQLite --> API[FastAPI control plane]
+        API --> Dashboard[Streamlit fleet pages 6–9]
+        Influx --> Grafana[Grafana]
+        Edge --> Alerts[Telegram / SMTP / webhook]
+        Dashboard -->|config / OTA / rules commands| API
+        MQTT -->|command acknowledgements| Ingest
+        API -->|MQTT commands| MQTT
+        API[FastAPI + API key + rate limit] --> Cloud[Optional cloud inference]
+    end
 ```
 
-See [architecture notes](docs/architecture.md) and the detailed
+See [architecture notes](docs/architecture.md), the [MQTT message API](docs/mqtt_api.md),
+[IoT deployment guide](docs/iot_deployment.md), and the detailed
 [benchmark protocol](docs/benchmark_protocol.md).
 
 ## Quickstart
@@ -246,13 +339,15 @@ PyTorch/Ultralytics weights, keeping the CPU test job small and deterministic.
 ```text
 yolo-realtime-detection/
 ├── app/                    # Streamlit entry point, pages, shared UI components
-├── configs/                # YAML defaults and tracker settings
+├── configs/                # YAML defaults, rules, trackers, and edge profiles
 ├── data/samples/           # Optional local sample inputs
-├── docs/                   # Architecture and benchmark protocol
-├── notebooks/              # Benchmark analysis notebook
+├── docs/                   # Architecture, MQTT API, deployment, and protocols
+├── notebooks/              # Standalone and edge/cloud analysis notebooks
 ├── results/                # Generated benchmark artifacts (git-ignored)
 ├── scripts/                # Download, train, export, and benchmark CLIs
 ├── src/yolo_rt/            # Streamlit-independent inference and metrics core
+├── services/               # MQTT ingest and FastAPI control-plane services
+├── deploy/                 # Mosquitto, Grafana, and Linux edge service files
 ├── tests/                  # CPU-friendly unit tests
 ├── weights/                # Local checkpoints (git-ignored)
 ├── Dockerfile*
@@ -286,11 +381,11 @@ affiliated with or endorsed by Ultralytics.
 
 ## Roadmap
 
-- Add standardized video-stream benchmark capture with frame-level sampling.
-- Add repeat-run aggregation and bootstrap confidence intervals.
-- Add experiment manifests for dataset/checkpoint hashes and hardware telemetry.
-- Add secure configurable TURN settings and deployment guidance.
-- Add an optional local-only model registry and richer tracking analytics.
+- Add production broker ACL provisioning and managed credential rotation.
+- Add multi-process/shared rate limiting for horizontally scaled API deployments.
+- Add calibrated cross-device energy attribution and more export-format profiles.
+- Add repeat-run aggregation and bootstrap confidence intervals to IoT studies.
+- Add configurable TURN settings and richer live fleet analytics.
 
 ## Acknowledgements
 

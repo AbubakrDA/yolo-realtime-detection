@@ -34,6 +34,12 @@ class MQTTClient:
         self.host = host
         self.port = port
         self._connected = threading.Event()
+        self._connect_lock = threading.Lock()
+        self._subscription_lock = threading.Lock()
+        self._loop_started = False
+        self._subscriptions: dict[str, int] = {}
+        self._subscription_events: dict[int, threading.Event] = {}
+        self._subscription_results: dict[int, list[mqtt.ReasonCode]] = {}
         self._message_callback: MessageCallback | None = None
         self._client = mqtt.Client(
             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
@@ -42,6 +48,7 @@ class MQTTClient:
         )
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
+        self._client.on_subscribe = self._on_subscribe
         self._client.on_message = self._on_message
         if username:
             self._client.username_pw_set(username, password)
@@ -67,12 +74,14 @@ class MQTTClient:
 
     def connect(self, timeout: float = 10.0) -> None:
         """Connect to the configured MQTT broker and start its network thread."""
-        result = self._client.connect(self.host, self.port, self.keepalive)
-        if result != mqtt.MQTT_ERR_SUCCESS:
-            raise ConnectionError(f"MQTT connect failed with code {result}")
-        self._client.loop_start()
+        with self._connect_lock:
+            if not self._loop_started:
+                result = self._client.connect(self.host, self.port, self.keepalive)
+                if result != mqtt.MQTT_ERR_SUCCESS:
+                    raise ConnectionError(f"MQTT connect failed with code {result}")
+                self._client.loop_start()
+                self._loop_started = True
         if not self._connected.wait(timeout):
-            self._client.loop_stop()
             raise TimeoutError(f"Timed out connecting to MQTT broker {self.host}:{self.port}")
 
     def publish(
@@ -84,10 +93,7 @@ class MQTTClient:
         timeout: float = 5.0,
     ) -> int:
         """Publish a validated model or dictionary as compact UTF-8 JSON."""
-        if isinstance(payload, BaseModel):
-            data = payload.model_dump(mode="json")
-        else:
-            data = payload
+        data = payload.model_dump(mode="json") if isinstance(payload, BaseModel) else payload
         info = self._client.publish(
             topic,
             json.dumps(data, separators=(",", ":"), ensure_ascii=False),
@@ -118,12 +124,27 @@ class MQTTClient:
             raise TimeoutError(f"MQTT publish to {topic} did not complete")
         return int(info.mid)
 
-    def subscribe(self, topic: str, callback: MessageCallback, qos: int = 1) -> None:
-        """Subscribe to a topic and register its payload callback."""
+    def subscribe(
+        self, topic: str, callback: MessageCallback, qos: int = 1, timeout: float = 10.0
+    ) -> None:
+        """Subscribe and wait until the broker confirms the requested QoS."""
         self._message_callback = callback
-        result, _ = self._client.subscribe(topic, qos=qos)
-        if result != mqtt.MQTT_ERR_SUCCESS:
-            raise ConnectionError(f"MQTT subscribe to {topic} failed with code {result}")
+        event = threading.Event()
+        with self._subscription_lock:
+            self._subscriptions[topic] = qos
+            result, message_id = self._client.subscribe(topic, qos=qos)
+            if result != mqtt.MQTT_ERR_SUCCESS:
+                raise ConnectionError(f"MQTT subscribe to {topic} failed with code {result}")
+            self._subscription_events[message_id] = event
+        if not event.wait(timeout):
+            with self._subscription_lock:
+                self._subscription_events.pop(message_id, None)
+            raise TimeoutError(f"MQTT subscription to {topic} was not acknowledged")
+        with self._subscription_lock:
+            reason_codes = self._subscription_results.pop(message_id, [])
+            self._subscription_events.pop(message_id, None)
+        if any(reason_code.is_failure for reason_code in reason_codes):
+            raise ConnectionError(f"MQTT broker rejected subscription to {topic}")
 
     def publish_device_message(
         self,
@@ -144,7 +165,9 @@ class MQTTClient:
         """Stop the MQTT network thread and disconnect cleanly."""
         self._connected.clear()
         self._client.disconnect()
-        self._client.loop_stop()
+        if self._loop_started:
+            self._client.loop_stop()
+            self._loop_started = False
 
     def _on_connect(
         self,
@@ -158,7 +181,26 @@ class MQTTClient:
             logger.error("MQTT connection rejected: {}", reason_code)
             return
         self._connected.set()
+        with self._subscription_lock:
+            for topic, qos in self._subscriptions.items():
+                result, _ = client.subscribe(topic, qos=qos)
+                if result != mqtt.MQTT_ERR_SUCCESS:
+                    logger.error("Unable to restore MQTT subscription to {}", topic)
         logger.info("Connected to MQTT broker {}:{}", self.host, self.port)
+
+    def _on_subscribe(
+        self,
+        client: mqtt.Client,
+        userdata: Any,
+        message_id: int,
+        reason_codes: list[mqtt.ReasonCode],
+        properties: mqtt.Properties | None,
+    ) -> None:
+        with self._subscription_lock:
+            event = self._subscription_events.get(message_id)
+            if event is not None:
+                self._subscription_results[message_id] = reason_codes
+                event.set()
 
     def _on_disconnect(
         self,

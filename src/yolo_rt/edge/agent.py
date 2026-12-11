@@ -80,8 +80,6 @@ class EdgeSettings(BaseModel):
             ("cloud_api_url", "API_URL"),
             ("cloud_api_key", "API_KEY"),
         ):
-            import os
-
             if environment_name in os.environ:
                 document[field_name] = os.environ[environment_name]
         return cls.model_validate(document)
@@ -109,16 +107,18 @@ class EdgeAgent:
         )
         self.buffer = OfflineBuffer(settings.offline_db)
         self.rules = RulesEngine.from_yaml(settings.rules_path)
-        self.notifiers = notifiers or NotifierManager()
+        self.notifiers = notifiers if notifiers is not None else NotifierManager.from_environment()
         self._stop = asyncio.Event()
         self._restart = asyncio.Event()
         self._started_at = time.monotonic()
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._command_lock: asyncio.Lock | None = None
         self._model_path = settings.inference.model_path or settings.model_path
         self._detectors: dict[str, Detector] = {}
         self._camera_fps: dict[str, float] = {}
         self._power_mw: float | None = None
         self._camera_tasks: list[asyncio.Task[None]] = []
+        self._command_tasks: set[asyncio.Task[None]] = set()
         self._mqtt_retry_at = 0.0
         self._ota = OTACommandHandler(
             device_id=settings.device_id,
@@ -126,7 +126,11 @@ class EdgeAgent:
             detector=Detector(self._model_path),
             rules_engine=self.rules,
             weights_dir="weights",
-            allowed_download_hosts=set(filter(None, os.getenv("OTA_ALLOWED_HOSTS", "").split(","))),
+            allowed_download_hosts={
+                host.strip()
+                for host in os.getenv("OTA_ALLOWED_HOSTS", "").split(",")
+                if host.strip()
+            },
             restart_callback=self._request_restart,
             reload_rules_callback=lambda: RulesEngine.from_yaml(settings.rules_path),
         )
@@ -135,6 +139,7 @@ class EdgeAgent:
         """Run health, command, and camera tasks until a graceful stop."""
         loop = asyncio.get_running_loop()
         self._loop = loop
+        self._command_lock = asyncio.Lock()
         for signum in (signal.SIGINT, signal.SIGTERM):
             try:
                 loop.add_signal_handler(signum, self.stop)
@@ -163,6 +168,12 @@ class EdgeAgent:
             await asyncio.gather(
                 heartbeat_task, replay_task, *self._camera_tasks, return_exceptions=True
             )
+            if self._command_tasks:
+                _, pending = await asyncio.wait(self._command_tasks, timeout=5)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
             for source_id in list(self._detectors):
                 logger.debug("Stopping camera worker {}", source_id)
             await self._publish_offline()
@@ -187,9 +198,10 @@ class EdgeAgent:
                 while not self._stop.is_set():
                     captured = await source.read()
                     if captured is None:
-                        if isinstance(camera_config.get("source"), str) and Path(
-                            str(camera_config["source"])
-                        ).is_file():
+                        if (
+                            isinstance(camera_config.get("source"), str)
+                            and Path(str(camera_config["source"])).is_file()
+                        ):
                             break
                         raise OSError(f"Camera {camera_id} stopped returning frames")
                     frame = captured.image
@@ -216,6 +228,8 @@ class EdgeAgent:
                         inference_finished_at=inference_finished,
                         model_version=Path(detector.model_path).name,
                         detections=self._serialize_detections(detections, detector.names),
+                        frame_width=int(frame.shape[1]),
+                        frame_height=int(frame.shape[0]),
                         edge_energy_j=(
                             self._power_mw
                             / 1000
@@ -313,9 +327,7 @@ class EdgeAgent:
         return detector
 
     async def _publish_detection(self, message: DetectionMessage) -> None:
-        topic = mqtt_topic(
-            message.site, message.device_id, "detections", message.camera_id
-        )
+        topic = mqtt_topic(message.site, message.device_id, "detections", message.camera_id)
         if self.mqtt.connected:
             try:
                 await asyncio.to_thread(self.mqtt.publish, topic, message, 0)
@@ -400,7 +412,39 @@ class EdgeAgent:
                 self.settings.mqtt_port,
             )
 
-    def _on_command(self, topic: str, payload: bytes) -> None:
+    def _on_command(self, _topic: str, payload: bytes) -> None:
+        if self._loop is None or not self._loop.is_running():
+            logger.warning("Ignoring command received before the edge event loop started")
+            return
+        self._loop.call_soon_threadsafe(self._schedule_command, payload)
+
+    def _schedule_command(self, payload: bytes) -> None:
+        task = asyncio.create_task(self._process_command(payload))
+        self._command_tasks.add(task)
+        task.add_done_callback(self._command_task_done)
+
+    def _command_task_done(self, task: asyncio.Task[None]) -> None:
+        self._command_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error("Remote command processing failed: {}", error)
+
+    async def _process_command(self, payload: bytes) -> None:
+        """Handle a remote command off the Paho network thread and publish its ack."""
+        assert self._command_lock is not None
+        async with self._command_lock:
+            ack = await asyncio.to_thread(self._handle_command, payload)
+            if self._ota.rules_engine is not self.rules:
+                self.rules = self._ota.rules_engine
+            if self._ota.detector.model_path != self._model_path:
+                self._model_path = self._ota.detector.model_path
+                self._detectors.clear()
+            ack_topic = mqtt_topic(self.settings.site, self.settings.device_id, "cmd/ack")
+            try:
+                await asyncio.to_thread(self.mqtt.publish, ack_topic, ack, 1)
+            except (ConnectionError, TimeoutError, OSError):
+                logger.exception("Unable to publish command acknowledgement")
+
+    def _handle_command(self, payload: bytes) -> CommandAck:
         try:
             command = Command.model_validate_json(payload)
         except ValidationError as error:
@@ -408,20 +452,11 @@ class EdgeAgent:
                 command_id="invalid",
                 device_id=self.settings.device_id,
                 status="error",
-                message=f"Invalid command payload: {error}",
+                message=f"Invalid command payload: {error}"[:500],
             )
         else:
             ack = self._ota.handle(command.model_dump(mode="json"))
-        if self._ota.rules_engine is not self.rules:
-            self.rules = self._ota.rules_engine
-        if self._ota.detector.model_path != self._model_path:
-            self._model_path = self._ota.detector.model_path
-            self._detectors.clear()
-        ack_topic = mqtt_topic(self.settings.site, self.settings.device_id, "cmd/ack")
-        try:
-            self.mqtt.publish(ack_topic, ack, qos=1)
-        except (ConnectionError, TimeoutError, OSError):
-            logger.exception("Unable to publish command acknowledgement")
+        return ack
 
     def _request_restart(self) -> None:
         if self._loop is not None:
@@ -439,15 +474,9 @@ class EdgeAgent:
     def _bounded_snapshot(self, frame: Any) -> bytes | None:
         image = frame
         for scale in (1.0, 0.75, 0.5, 0.35):
-            resized = (
-                cv2.resize(image, None, fx=scale, fy=scale)
-                if scale != 1.0
-                else image
-            )
+            resized = cv2.resize(image, None, fx=scale, fy=scale) if scale != 1.0 else image
             for quality in (75, 55, 35):
-                ok, encoded = cv2.imencode(
-                    ".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, quality]
-                )
+                ok, encoded = cv2.imencode(".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, quality])
                 if ok and len(encoded) <= self.settings.alert_snapshot_max_bytes:
                     return encoded.tobytes()
         return None

@@ -1,0 +1,4 @@
+# Template only; this is not a usable Mosquitto password file.
+# Create a protected password file with:
+#   mosquitto_passwd -c passwd <username>
+# Never commit generated password files or TLS private keys.

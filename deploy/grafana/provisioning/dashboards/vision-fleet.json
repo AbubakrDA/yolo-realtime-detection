@@ -1,0 +1,60 @@
+{
+  "id": null,
+  "uid": "vision-fleet",
+  "title": "Vision Edge Fleet",
+  "tags": ["iot", "vision"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Capture-to-ingest latency (ms)",
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 0},
+      "datasource": {"type": "influxdb", "uid": "iot-influxdb"},
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"vision\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"detections\" and r._field == \"e2e_latency_ms\") |> aggregateWindow(every: 10s, fn: mean, createEmpty: false)",
+          "queryType": "flux"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "single"}}
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Edge CPU utilization",
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 0},
+      "datasource": {"type": "influxdb", "uid": "iot-influxdb"},
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"vision\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"status\" and r._field == \"cpu_percent\") |> aggregateWindow(every: 10s, fn: mean, createEmpty: false)",
+          "queryType": "flux"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "single"}}
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "MQTT metadata payload bytes",
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 9},
+      "datasource": {"type": "influxdb", "uid": "iot-influxdb"},
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"vision\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"detections\" and r._field == \"payload_bytes\")",
+          "queryType": "flux"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "single"}}
+    }
+  ]
+}

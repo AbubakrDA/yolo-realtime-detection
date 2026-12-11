@@ -70,7 +70,9 @@ class SQLiteStore:
                 """
             )
 
-    def ingest_device(self, site: str, device_id: str, status: str, timestamp: str, payload: dict[str, Any]) -> None:
+    def ingest_device(
+        self, site: str, device_id: str, status: str, timestamp: str, payload: dict[str, Any]
+    ) -> None:
         """Insert or update a device's last observed retained status."""
         with self._lock, self._connect() as connection:
             connection.execute(
@@ -142,7 +144,10 @@ class SQLiteStore:
             rows = connection.execute(
                 "SELECT * FROM devices ORDER BY last_seen DESC LIMIT ?", (limit,)
             ).fetchall()
-        return [_row_dict(row, ("site", "device_id", "status", "last_seen", "payload_json")) for row in rows]
+        return [
+            _row_dict(row, ("site", "device_id", "status", "last_seen", "payload_json"))
+            for row in rows
+        ]
 
     def get_device(self, device_id: str) -> dict[str, Any] | None:
         """Return the most recently seen device matching an ID."""
@@ -151,7 +156,11 @@ class SQLiteStore:
                 "SELECT * FROM devices WHERE device_id = ? ORDER BY last_seen DESC LIMIT 1",
                 (device_id,),
             ).fetchone()
-        return _row_dict(row, ("site", "device_id", "status", "last_seen", "payload_json")) if row else None
+        return (
+            _row_dict(row, ("site", "device_id", "status", "last_seen", "payload_json"))
+            if row
+            else None
+        )
 
     def list_events(
         self,
@@ -199,7 +208,9 @@ class SQLiteStore:
             for row in rows
         ]
 
-    def list_detections(self, limit: int = 500, device_id: str | None = None) -> list[dict[str, Any]]:
+    def list_detections(
+        self, limit: int = 500, device_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Return recent detection messages for research exports."""
         with self._lock, self._connect() as connection:
             if device_id:
@@ -252,7 +263,9 @@ class SQLiteStore:
             rows = connection.execute("SELECT id, payload_json FROM rules ORDER BY id").fetchall()
         return [{"id": row[0], **json.loads(row[1])} for row in rows]
 
-    def upsert_model(self, name: str, model_format: str, path: str | None, metadata: dict[str, Any]) -> None:
+    def upsert_model(
+        self, name: str, model_format: str, path: str | None, metadata: dict[str, Any]
+    ) -> None:
         """Create or update a model registry entry."""
         with self._lock, self._connect() as connection:
             connection.execute(
@@ -282,7 +295,9 @@ class SQLiteStore:
             for row in rows
         ]
 
-    def upsert_command_ack(self, command_id: str, device_id: str, status: str, payload: dict[str, Any]) -> None:
+    def upsert_command_ack(
+        self, command_id: str, device_id: str, status: str, payload: dict[str, Any]
+    ) -> None:
         """Store the latest command acknowledgement."""
         with self._lock, self._connect() as connection:
             connection.execute(

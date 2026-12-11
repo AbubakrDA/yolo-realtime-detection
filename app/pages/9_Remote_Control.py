@@ -1,10 +1,7 @@
 """Send allow-listed configuration and OTA commands to edge devices."""
 
-import json
-
 import pandas as pd
 import streamlit as st
-
 from app.components.iot_api import api_request, require_iot_mode
 
 st.set_page_config(page_title="Remote Control", page_icon="🎛️", layout="wide")

@@ -1,18 +1,31 @@
 """FastAPI application for device fleet, events, rules, and cloud inference."""
 
 import asyncio
+import hmac
 import os
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import Annotated
 
 import cv2
 import numpy as np
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from loguru import logger
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import JSONResponse
 
-from services.api.dependencies import get_store, rate_limit, require_api_key
+from services.api.dependencies import get_store, limiter, rate_limit, require_api_key
 from services.api.routers import commands, devices, events, models, rules
 from yolo_rt.config import InferenceConfig
 from yolo_rt.detector import Detector
@@ -40,7 +53,7 @@ app.include_router(commands.router)
 
 
 @app.middleware("http")
-async def enforce_rate_limit(request: Request, call_next):
+async def enforce_rate_limit(request: Request, call_next: RequestResponseEndpoint) -> Response:
     """Apply a bounded per-client request rate to all HTTP routes."""
     try:
         rate_limit(request)
@@ -58,7 +71,7 @@ def health() -> dict[str, str]:
 @app.post("/predict", response_model=PredictResponse, dependencies=[Depends(require_api_key)])
 async def predict(
     request: Request,
-    image: UploadFile = File(...),
+    image: Annotated[UploadFile, File(...)],
 ) -> PredictResponse:
     """Run cloud inference on one bounded image upload."""
     max_bytes = int(os.getenv("PREDICT_MAX_BYTES", "10000000"))
@@ -108,21 +121,28 @@ async def websocket_events(websocket: WebSocket) -> None:
     """Stream newly ingested events to authenticated clients."""
     configured = os.getenv("API_KEY")
     supplied = websocket.headers.get("x-api-key") or websocket.query_params.get("api_key")
-    if not configured or supplied is None or not __import__("hmac").compare_digest(
-        supplied, configured
-    ):
+    if not configured or supplied is None or not hmac.compare_digest(supplied, configured):
         await websocket.close(code=1008, reason="API key required")
+        return
+    client = websocket.client.host if websocket.client else "unknown"
+    if not limiter.check(client):
+        await websocket.close(code=1013, reason="Rate limit exceeded")
         return
     await websocket.accept()
     store = get_store()
-    latest = ""
+    seen_ids: set[str] = set()
+    sent_ids: list[str] = []
     try:
         while True:
             rows = store.list_events(limit=100)
             for row in reversed(rows):
-                if row["timestamp"] > latest:
+                message_id = row["message_id"]
+                if message_id not in seen_ids:
                     await websocket.send_json(row)
-                    latest = row["timestamp"]
+                    seen_ids.add(message_id)
+                    sent_ids.append(message_id)
+                    if len(sent_ids) > 5000:
+                        seen_ids.remove(sent_ids.pop(0))
             await asyncio.sleep(1)
     except WebSocketDisconnect:
         return

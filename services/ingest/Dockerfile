@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY services ./services
+COPY scripts ./scripts
 RUN python -m pip install --no-cache-dir --upgrade pip && \
     python -m pip install --no-cache-dir ".[edge,server]"
 CMD ["python", "-m", "services.ingest.main"]

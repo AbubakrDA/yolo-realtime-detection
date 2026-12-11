@@ -5,9 +5,8 @@ import io
 
 import pandas as pd
 import streamlit as st
-from PIL import Image
-
 from app.components.iot_api import api_request, require_iot_mode
+from PIL import Image
 
 st.set_page_config(page_title="Events", page_icon="🚨", layout="wide")
 st.title("🚨 IoT events")
@@ -48,14 +47,18 @@ if require_iot_mode():
             file_name="iot-events.csv",
             mime="text/csv",
         )
-        selected = st.selectbox(
-            "Inspect event snapshot",
-            rows,
-            format_func=lambda row: (
-                f"{row.get('timestamp')} · {row.get('event_type')} · "
-                f"{row.get('device_id')}/{row.get('camera_id')}"
-            ),
-        ) if rows else None
+        selected = (
+            st.selectbox(
+                "Inspect event snapshot",
+                rows,
+                format_func=lambda row: (
+                    f"{row.get('timestamp')} · {row.get('event_type')} · "
+                    f"{row.get('device_id')}/{row.get('camera_id')}"
+                ),
+            )
+            if rows
+            else None
+        )
         if selected:
             encoded = selected.get("payload", {}).get("snapshot_jpeg_base64")
             if encoded:

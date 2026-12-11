@@ -1,6 +1,6 @@
 """Local model registry routes."""
 
-from typing import Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,18 +19,18 @@ class ModelRegistration(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     format: Literal["pt", "onnx", "engine", "ncnn", "openvino"]
     path: str | None = None
-    metadata: dict = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.get("/models")
-def list_models(store: SQLiteStore = Depends(get_store)) -> list[dict]:
+def list_models(store: Annotated[SQLiteStore, Depends(get_store)]) -> list[dict]:
     """List registered edge/cloud models."""
     return store.list_models()
 
 
 @router.post("/models")
 def register_model(
-    model: ModelRegistration, store: SQLiteStore = Depends(get_store)
+    model: ModelRegistration, store: Annotated[SQLiteStore, Depends(get_store)]
 ) -> dict:
     """Register or replace a model metadata entry."""
     store.upsert_model(model.name, model.format, model.path, model.metadata)

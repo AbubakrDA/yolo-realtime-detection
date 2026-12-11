@@ -1,0 +1,147 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0.21
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t '$$SYS/broker/version' -C 1 -W 3 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  influxdb:
+    image: influxdb:2.7.12
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USERNAME:?Run scripts/iot_up to create local credentials}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD:?Run scripts/iot_up to create local credentials}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG:-vision-lab}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET:-vision}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:?Run scripts/iot_up to create local credentials}
+    volumes:
+      - influx-data:/var/lib/influxdb2
+      - influx-config:/etc/influxdb2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8086/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  grafana:
+    image: grafana/grafana:11.6.13
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${INFLUX_USERNAME:-iot-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Run scripts/iot_up to create local credentials}
+      INFLUX_TOKEN: ${INFLUX_TOKEN:?Run scripts/iot_up to create local credentials}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      influxdb:
+        condition: service_healthy
+
+  ingest:
+    build:
+      context: .
+      dockerfile: services/ingest/Dockerfile
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUX_TOKEN:?Run scripts/iot_up to create local credentials}
+      INFLUX_ORG: ${INFLUX_ORG:-vision-lab}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-vision}
+      IOT_SQLITE_PATH: /data/events.sqlite
+      IOT_RESEARCH_CSV: /data/research.csv
+    volumes:
+      - iot-data:/data
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      influxdb:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      API_KEY: ${API_KEY:?Run scripts/iot_up to create local credentials}
+      API_RATE_LIMIT: ${API_RATE_LIMIT:-120}
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUX_TOKEN:?Run scripts/iot_up to create local credentials}
+      INFLUX_ORG: ${INFLUX_ORG:-vision-lab}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-vision}
+      IOT_SQLITE_PATH: /data/events.sqlite
+      MODEL_PATH: yolo26n.pt
+    volumes:
+      - iot-data:/data
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      ingest:
+        condition: service_started
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.iot-dashboard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      MODE: iot
+      API_URL: http://api:8000
+      API_KEY: ${API_KEY:?Run scripts/iot_up to create local credentials}
+    depends_on:
+      api:
+        condition: service_started
+
+  simulated-edge:
+    build:
+      context: .
+      dockerfile: services/ingest/Dockerfile
+    command:
+      - python
+      - scripts/simulate_devices.py
+      - --devices
+      - ${SIM_DEVICE_COUNT:-2}
+      - --site
+      - ${SIM_SITE:-demo-site}
+      - --mqtt-host
+      - mosquitto
+      - --interval
+      - "0.5"
+      - --video
+      - /app/data/samples/demo.mp4
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: mosquitto
+    volumes:
+      - ./data/samples:/app/data/samples:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+
+volumes:
+  mosquitto-data:
+  influx-data:
+  influx-config:
+  grafana-data:
+  iot-data:

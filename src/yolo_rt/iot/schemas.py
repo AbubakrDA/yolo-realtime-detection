@@ -1,10 +1,11 @@
 """Versioned Pydantic schemas used on the IoT MQTT API."""
 
-from datetime import datetime, timezone
+import math
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class IoTMessage(BaseModel):
@@ -16,7 +17,7 @@ class IoTMessage(BaseModel):
     message_id: str = Field(default_factory=lambda: str(uuid4()))
     site: str = Field(min_length=1, max_length=128)
     device_id: str = Field(min_length=1, max_length=128)
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class DetectionItem(BaseModel):
@@ -30,6 +31,16 @@ class DetectionItem(BaseModel):
     bbox_xyxy: tuple[float, float, float, float]
     track_id: int | None = None
 
+    @model_validator(mode="after")
+    def validate_bbox(self) -> "DetectionItem":
+        """Reject non-finite or inverted boxes before publishing/storing them."""
+        x1, y1, x2, y2 = self.bbox_xyxy
+        if not all(math.isfinite(value) for value in self.bbox_xyxy):
+            raise ValueError("bbox_xyxy coordinates must be finite")
+        if x2 <= x1 or y2 <= y1:
+            raise ValueError("bbox_xyxy must have positive width and height")
+        return self
+
 
 class DetectionMessage(IoTMessage):
     """Per-frame, compact detection metadata message."""
@@ -41,6 +52,8 @@ class DetectionMessage(IoTMessage):
     inference_finished_at: datetime
     model_version: str
     edge_energy_j: float | None = Field(default=None, ge=0)
+    frame_width: int = Field(default=640, ge=1)
+    frame_height: int = Field(default=480, ge=1)
     detections: list[DetectionItem] = Field(max_length=1000)
 
     @model_validator(mode="after")
@@ -85,10 +98,12 @@ class Heartbeat(IoTMessage):
 class OfflineStatus(BaseModel):
     """Last-will payload used when an MQTT client disconnects unexpectedly."""
 
+    model_config = ConfigDict(extra="forbid")
+
     schema_version: Literal["1.0"] = "1.0"
     status: Literal["offline"] = "offline"
     device_id: str = Field(min_length=1, max_length=128)
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     reason: str = "connection_lost"
 
 
@@ -98,7 +113,7 @@ class Command(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     command_id: str = Field(default_factory=lambda: str(uuid4()))
-    issued_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    issued_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     command: Literal[
         "set_inference",
         "switch_model",
@@ -118,7 +133,7 @@ class CommandAck(BaseModel):
     device_id: str
     status: Literal["success", "error"]
     message: str = Field(max_length=500)
-    completed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    completed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class ApiCommand(BaseModel):
@@ -188,9 +203,11 @@ class DeviceProfile(BaseModel):
 
 def mqtt_topic(site: str, device_id: str, channel: str, camera_id: str | None = None) -> str:
     """Build a validated topic path for a device message."""
-    for label, value in (("site", site), ("device_id", device_id), ("channel", channel)):
+    for label, value in (("site", site), ("device_id", device_id)):
         if not value or "/" in value or "+" in value or "#" in value:
             raise ValueError(f"Invalid MQTT {label}")
+    if not channel or "+" in channel or "#" in channel:
+        raise ValueError("Invalid MQTT channel")
     base = f"vision/{site}/{device_id}"
     if channel in {"cmd", "cmd/ack", "status"}:
         if camera_id is not None:

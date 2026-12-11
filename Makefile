@@ -1,4 +1,4 @@
-.PHONY: install install-dev run test lint format benchmark docker
+.PHONY: install install-dev run test lint format benchmark docker iot-up
 
 install:
 	python -m pip install -e .
@@ -26,3 +26,6 @@ benchmark:
 
 docker:
 	docker compose up --build
+
+iot-up:
+	python scripts/iot_up.py

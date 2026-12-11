@@ -13,12 +13,12 @@ router = APIRouter(dependencies=[Depends(require_api_key)])
 
 @router.get("/events")
 def list_events(
+    store: Annotated[SQLiteStore, Depends(get_store)],
     limit: Annotated[int, Query(ge=1, le=5000)] = 500,
     device_id: str | None = None,
     camera_id: str | None = None,
     event_type: str | None = None,
     since: datetime | None = None,
-    store: SQLiteStore = Depends(get_store),
 ) -> list[dict]:
     """List alert events with optional device, camera, type, and time filters."""
     return store.list_events(
@@ -32,9 +32,9 @@ def list_events(
 
 @router.get("/detections")
 def list_detections(
+    store: Annotated[SQLiteStore, Depends(get_store)],
     limit: Annotated[int, Query(ge=1, le=5000)] = 500,
     device_id: str | None = None,
-    store: SQLiteStore = Depends(get_store),
 ) -> list[dict]:
     """List compact frame-level detection messages."""
     return store.list_detections(limit=limit, device_id=device_id)

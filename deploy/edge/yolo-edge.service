@@ -1,0 +1,25 @@
+[Unit]
+Description=YOLO IoT Edge Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=yolo-edge
+Group=video
+WorkingDirectory=/opt/yolo-edge
+EnvironmentFile=-/etc/yolo-edge/edge.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/yolo-edge/.venv/bin/python -m yolo_rt.edge.agent --config /etc/yolo-edge/edge.yaml
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/yolo-edge/results /opt/yolo-edge/weights /etc/yolo-edge
+SupplementaryGroups=video
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

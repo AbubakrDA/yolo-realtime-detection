@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+.venv-iot*/
 venv/
 .mypy_cache/
 .pytest_cache/
@@ -21,6 +22,9 @@ weights/*
 # Results and generated assets
 results/*
 !results/.gitkeep
+!results/iot/
+results/iot/*
+!results/iot/.gitkeep
 data/samples/*
 !data/samples/.gitkeep
 docs/images/*

@@ -2,7 +2,7 @@
 
 import csv
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -16,7 +16,9 @@ class ResearchRecorder:
         "camera_id",
         "capture_to_ingest_ms",
         "metadata_bytes",
+        "metadata_bytes_per_second",
         "raw_frame_baseline_bytes",
+        "raw_frame_bytes_per_second",
         "energy_j_per_inference",
     )
 
@@ -34,16 +36,27 @@ class ResearchRecorder:
         metadata_bytes: int,
         raw_frame_baseline_bytes: int,
         energy_j_per_inference: float | None = None,
+        frame_interval_seconds: float | None = None,
     ) -> None:
         """Append one message-level measurement with normalized metadata."""
         row = {
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "timestamp_utc": datetime.now(UTC).isoformat(),
             "site": site,
             "device_id": device_id,
             "camera_id": camera_id,
             "capture_to_ingest_ms": capture_to_ingest_ms,
             "metadata_bytes": metadata_bytes,
+            "metadata_bytes_per_second": (
+                metadata_bytes / frame_interval_seconds
+                if frame_interval_seconds and frame_interval_seconds > 0
+                else None
+            ),
             "raw_frame_baseline_bytes": raw_frame_baseline_bytes,
+            "raw_frame_bytes_per_second": (
+                raw_frame_baseline_bytes / frame_interval_seconds
+                if frame_interval_seconds and frame_interval_seconds > 0
+                else None
+            ),
             "energy_j_per_inference": energy_j_per_inference,
         }
         with self._lock:

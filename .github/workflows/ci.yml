@@ -8,6 +8,20 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      mosquitto:
+        image: eclipse-mosquitto:2.0.21
+        ports:
+          - 1883:1883
+        options: >-
+          --health-cmd "mosquitto_sub -h 127.0.0.1 -t '$$SYS/broker/version' -C 1 -W 3"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 5s
+    env:
+      MQTT_TEST_HOST: 127.0.0.1
+      MQTT_TEST_PORT: 1883
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

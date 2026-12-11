@@ -54,3 +54,39 @@ datasets or model weights into result folders.
 Report GPU/CPU model, memory, OS, Python/package versions, dataset split,
 benchmark seed, warm-up count, timed-run count, and any thermal/power settings
 alongside the table.
+
+## Edge-to-cloud / IoT experiment extensions
+
+The IoT ingest service records the capture timestamp supplied by the device and
+the UTC time at MQTT receipt. End-to-end latency is
+`max(0, received_at - capture_timestamp)`; include clock synchronization
+uncertainty when interpreting results. Inference start/end timestamps are
+recorded separately so edge model time can be distinguished from network and
+broker delay.
+
+Each detection envelope's UTF-8 JSON byte length is the metadata bandwidth
+sample. The raw-streaming comparison is an uncompressed BGR24 frame baseline
+(`width × height × 3` bytes) at the same observed frame interval. Report both
+bytes/frame and bytes/second; MQTT framing, TCP/TLS overhead, and video codec
+compression are not included in this baseline. The ingest service writes these
+measurements to `results/iot/research.csv`.
+
+On Jetson, a recent `tegrastats` average board power reading is multiplied by
+measured inference duration to estimate joules/inference. It is an aggregate
+power estimate, not a sensor rail isolation or energy attribution. On other
+devices, import timestamped INA219/USB-meter CSV files with
+`python scripts/import_power.py path/to/power.csv`; it validates the timestamp
+column and preserves source rows in a sibling result file. Keep original
+sampling interval, units, and calibration details with the experiment.
+Missing energy data remains null rather than being reported as zero.
+
+Compare these modes with the same model, source, image size, and timing protocol:
+
+- **edge-only:** capture, infer, run rules, and send metadata/events from the device.
+- **cloud-offload:** JPEG frames are sent to `/predict`; response timing includes
+  upload, API inference, and response transfer.
+- **hybrid:** always infer locally and offload when maximum local confidence is
+  below `hybrid_confidence_threshold`.
+
+Archive `configs/edge.yaml`, model/dataset hashes, clock-sync notes, network
+conditions, device profile, and `results/iot/research.csv` with each thesis run.

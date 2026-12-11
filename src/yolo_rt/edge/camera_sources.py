@@ -49,7 +49,9 @@ class CameraSource:
     def _open_sync(self) -> None:
         selected: str | int = self.csi_pipeline or self.source
         if isinstance(selected, int):
-            self._capture = cv2.VideoCapture(selected, cv2.CAP_DSHOW if hasattr(cv2, "CAP_DSHOW") else cv2.CAP_ANY)
+            self._capture = cv2.VideoCapture(
+                selected, cv2.CAP_DSHOW if hasattr(cv2, "CAP_DSHOW") else cv2.CAP_ANY
+            )
         else:
             self._capture = cv2.VideoCapture(selected)
         if not self._capture.isOpened():

@@ -1,5 +1,6 @@
 """Landing page for the YOLO real-time detection research app."""
 
+import os
 from pathlib import Path
 
 import streamlit as st
@@ -15,6 +16,12 @@ st.markdown(
     "for computer-vision research."
 )
 st.caption(f"Default model: `{settings.default_model}` · Seed: `{settings.seed}`")
+app_mode = os.getenv("MODE", "standalone").strip().lower()
+st.caption(f"Runtime mode: **{app_mode}**")
+if app_mode == "iot":
+    st.success(
+        "Fleet mode is active. Open Devices and Events to monitor simulated or physical edge nodes."
+    )
 
 left, right = st.columns([1.2, 1])
 with left:

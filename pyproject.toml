@@ -28,6 +28,25 @@ dependencies = [
 [project.optional-dependencies]
 onnx = ["onnxruntime==1.32.0"]
 youtube = ["yt-dlp==2026.12.6"]
+edge = [
+  "paho-mqtt==2.1.0",
+  "psutil==7.2.2",
+  "shapely==2.1.2",
+  "httpx==0.28.1",
+]
+server = [
+  "paho-mqtt==2.1.0",
+  "fastapi==0.135.2",
+  "uvicorn[standard]==0.41.0",
+  "influxdb-client==1.50.0",
+  "httpx==0.28.1",
+  "python-multipart==0.0.34",
+]
+dashboard = [
+  "streamlit-drawable-canvas==0.9.3",
+  "requests==2.34.2",
+]
+alerts = ["python-telegram-bot==22.5"]
 dev = [
   "pytest==9.2.0",
   "pytest-cov==7.1.0",

@@ -16,8 +16,8 @@ from pydantic import ValidationError
 
 from yolo_rt.config import InferenceConfig
 from yolo_rt.detector import Detector
-from yolo_rt.iot.schemas import Command, CommandAck
 from yolo_rt.iot.rules import RulesEngine
+from yolo_rt.iot.schemas import Command, CommandAck
 
 ALLOWED_COMMANDS = {
     "set_inference",
@@ -68,7 +68,11 @@ class OTACommandHandler:
         """Validate and execute a command, always returning a success/error ack."""
         command_id = "unknown"
         try:
-            command = Command.model_validate_json(payload) if isinstance(payload, (bytes, str)) else Command.model_validate(payload)
+            command = (
+                Command.model_validate_json(payload)
+                if isinstance(payload, (bytes, str))
+                else Command.model_validate(payload)
+            )
             command_id = command.command_id
             if command.command not in ALLOWED_COMMANDS:
                 raise ValueError(f"Command '{command.command}' is not allowed")
@@ -92,9 +96,7 @@ class OTACommandHandler:
         if command.command == "set_inference":
             allowed = {"confidence", "iou", "classes", "imgsz", "max_det", "half"}
             self._reject_unknown(parameters, allowed)
-            self.config = InferenceConfig.model_validate(
-                {**self.config.model_dump(), **parameters}
-            )
+            self.config = InferenceConfig.model_validate({**self.config.model_dump(), **parameters})
             return "Inference configuration updated"
         if command.command == "switch_model":
             self._reject_unknown(parameters, {"model"})
@@ -102,14 +104,14 @@ class OTACommandHandler:
             if not isinstance(model_name, str) or model_name not in self.model_allowlist:
                 raise ValueError("Requested model is not in the model allow-list")
             self.detector = Detector(model_name)
-            self.detector.model
+            _ = self.detector.model
             self.config = self.config.model_copy(update={"model_path": model_name})
             return f"Switched model to {model_name}"
         if command.command == "download_weights":
             self._reject_unknown(parameters, {"url", "sha256", "filename"})
             path = self._download_weights(parameters)
             self.detector = Detector(path)
-            self.detector.model
+            _ = self.detector.model
             self.config = self.config.model_copy(update={"model_path": str(path)})
             return f"Installed and loaded weights {path.name}"
         if command.command == "restart_pipeline":

@@ -4,7 +4,6 @@ import json
 import os
 import signal
 import threading
-import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,7 +12,13 @@ from pydantic import ValidationError
 
 from yolo_rt.iot.mqtt_client import MQTTClient
 from yolo_rt.iot.research import ResearchRecorder, capture_latency_ms
-from yolo_rt.iot.schemas import DetectionMessage, EdgeEvent, Heartbeat, OfflineStatus
+from yolo_rt.iot.schemas import (
+    CommandAck,
+    DetectionMessage,
+    EdgeEvent,
+    Heartbeat,
+    OfflineStatus,
+)
 from yolo_rt.iot.storage import SQLiteStore
 
 
@@ -28,9 +33,12 @@ class IngestService:
     ) -> None:
         self.host = mqtt_host or os.getenv("MQTT_HOST", "mosquitto")
         self.port = mqtt_port or int(os.getenv("MQTT_PORT", "1883"))
-        self.store = SQLiteStore(database_path or os.getenv("IOT_SQLITE_PATH", "results/iot/events.sqlite"))
+        self.store = SQLiteStore(
+            database_path or os.getenv("IOT_SQLITE_PATH", "results/iot/events.sqlite")
+        )
         self.recorder = ResearchRecorder(os.getenv("IOT_RESEARCH_CSV", "results/iot/research.csv"))
         self._stop = threading.Event()
+        self._last_capture: dict[tuple[str, str], datetime] = {}
         self._influx = self._create_influx_client()
         self.mqtt = MQTTClient(
             self.host,
@@ -45,7 +53,6 @@ class IngestService:
     def run(self) -> None:
         """Connect to the broker and block until termination is requested."""
         self._connect_with_retry()
-        self.mqtt.subscribe("vision/#", self.handle_message, qos=1)
         logger.info("Ingest listening on MQTT broker {}:{}", self.host, self.port)
         try:
             while not self._stop.wait(1):
@@ -75,11 +82,15 @@ class IngestService:
             if suffix == ["status"]:
                 if payload.get("status") == "offline":
                     status = OfflineStatus.model_validate(payload)
+                    if status.device_id != device_id:
+                        raise ValueError("Offline status device_id does not match MQTT topic")
                     self.store.ingest_device(
                         site, device_id, status.status, received.isoformat(), payload
                     )
+                    self._write_influx("status", payload, received)
                 else:
                     heartbeat = Heartbeat.model_validate(payload)
+                    self._validate_identity(heartbeat.site, heartbeat.device_id, site, device_id)
                     self.store.ingest_device(
                         site, device_id, heartbeat.status, received.isoformat(), payload
                     )
@@ -87,6 +98,9 @@ class IngestService:
                 return
             if len(suffix) == 2 and suffix[1] == "detections":
                 message = DetectionMessage.model_validate(payload)
+                self._validate_identity(
+                    message.site, message.device_id, site, device_id, message.camera_id, suffix[0]
+                )
                 latency = capture_latency_ms(message.capture_timestamp, received)
                 self.store.ingest_message(
                     "detections",
@@ -103,6 +117,7 @@ class IngestService:
                     metadata_bytes=len(payload_bytes),
                     raw_frame_baseline_bytes=self._raw_frame_baseline(payload),
                     energy_j_per_inference=message.edge_energy_j,
+                    frame_interval_seconds=self._capture_interval(message),
                 )
                 self._write_influx(
                     "detections",
@@ -112,6 +127,9 @@ class IngestService:
                 return
             if len(suffix) == 2 and suffix[1] == "events":
                 message = EdgeEvent.model_validate(payload)
+                self._validate_identity(
+                    message.site, message.device_id, site, device_id, message.camera_id, suffix[0]
+                )
                 latency = capture_latency_ms(message.capture_timestamp, received)
                 self.store.ingest_message(
                     "events", payload, received.isoformat(), latency, len(payload_bytes)
@@ -123,11 +141,14 @@ class IngestService:
                 )
                 return
             if suffix == ["cmd", "ack"]:
+                ack = CommandAck.model_validate(payload)
+                if ack.device_id != device_id:
+                    raise ValueError("Command ack device_id does not match MQTT topic")
                 self.store.upsert_command_ack(
-                    payload["command_id"],
-                    payload.get("device_id", device_id),
-                    payload["status"],
-                    payload,
+                    ack.command_id,
+                    ack.device_id,
+                    ack.status,
+                    ack.model_dump(mode="json"),
                 )
                 return
             logger.debug("Ignoring unsupported MQTT topic {}", topic)
@@ -146,9 +167,8 @@ class IngestService:
 
     @staticmethod
     def _raw_frame_baseline(payload: dict[str, Any]) -> int:
-        details = payload.get("frame_dimensions", {})
-        width = int(details.get("width", 640)) if isinstance(details, dict) else 640
-        height = int(details.get("height", 480)) if isinstance(details, dict) else 480
+        width = int(payload.get("frame_width", 640))
+        height = int(payload.get("frame_height", 480))
         return max(width, 1) * max(height, 1) * 3
 
     @staticmethod
@@ -166,7 +186,9 @@ class IngestService:
             from influxdb_client import InfluxDBClient, Point, WritePrecision
             from influxdb_client.client.write_api import SYNCHRONOUS
         except ImportError as error:
-            raise RuntimeError("InfluxDB support requires the [server] optional dependencies") from error
+            raise RuntimeError(
+                "InfluxDB support requires the [server] optional dependencies"
+            ) from error
         client = InfluxDBClient(url=url, token=token, org=org)
         return {
             "client": client,
@@ -189,13 +211,43 @@ class IngestService:
             .field("payload_json", json.dumps(payload, separators=(",", ":")))
             .time(timestamp, self._influx["WritePrecision"].NS)
         )
-        for field in ("e2e_latency_ms", "payload_bytes", "cpu_percent", "fps", "ram_percent"):
+        for field in (
+            "e2e_latency_ms",
+            "payload_bytes",
+            "edge_energy_j",
+            "cpu_percent",
+            "fps",
+            "ram_percent",
+        ):
             value = payload.get(field)
             if isinstance(value, (int, float)):
                 point.field(field, float(value))
         self._influx["write_api"].write(
             bucket=self._influx["bucket"], org=self._influx["org"], record=point
         )
+
+    def _capture_interval(self, message: DetectionMessage) -> float | None:
+        key = (message.device_id, message.camera_id)
+        previous = self._last_capture.get(key)
+        self._last_capture[key] = message.capture_timestamp
+        if previous is None:
+            return None
+        return max(0.0, (message.capture_timestamp - previous).total_seconds())
+
+    @staticmethod
+    def _validate_identity(
+        payload_site: str,
+        payload_device: str,
+        topic_site: str,
+        topic_device: str,
+        payload_camera: str | None = None,
+        topic_camera: str | None = None,
+    ) -> None:
+        """Ensure message identities agree with their routing topic."""
+        if (payload_site, payload_device) != (topic_site, topic_device):
+            raise ValueError("Message site/device identity does not match MQTT topic")
+        if payload_camera is not None and payload_camera != topic_camera:
+            raise ValueError("Message camera_id does not match MQTT topic")
 
 
 def main() -> None:

@@ -1,10 +1,9 @@
 """Fleet device health and connectivity dashboard."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pandas as pd
 import streamlit as st
-
 from app.components.iot_api import api_request, require_iot_mode
 
 st.set_page_config(page_title="Devices", page_icon="📡", layout="wide")
@@ -12,12 +11,14 @@ st.title("📡 Device fleet")
 if require_iot_mode():
     devices = api_request("GET", "/devices", params={"limit": 2000})
     if devices is not None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         rows = []
         for item in devices:
             payload = item.get("payload", {})
             try:
-                age = (now - datetime.fromisoformat(item["last_seen"].replace("Z", "+00:00"))).total_seconds()
+                age = (
+                    now - datetime.fromisoformat(item["last_seen"].replace("Z", "+00:00"))
+                ).total_seconds()
             except (KeyError, ValueError):
                 age = float("inf")
             rows.append(
@@ -25,9 +26,7 @@ if require_iot_mode():
                     "Site": item.get("site"),
                     "Device": item.get("device_id"),
                     "Status": (
-                        "offline"
-                        if item.get("status") == "offline" or age > 30
-                        else "online"
+                        "offline" if item.get("status") == "offline" or age > 30 else "online"
                     ),
                     "Last seen": item.get("last_seen"),
                     "Age (s)": round(age, 1) if age != float("inf") else None,

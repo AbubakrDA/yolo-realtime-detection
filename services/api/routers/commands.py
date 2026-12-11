@@ -30,9 +30,7 @@ def send_command(
         raise HTTPException(status_code=422, detail=error.errors()) from error
     selected_site = site or device_site(device_id)
     try:
-        message_id = publish_command(
-            selected_site, device_id, command.model_dump(mode="json")
-        )
+        message_id = publish_command(selected_site, device_id, command.model_dump(mode="json"))
     except (OSError, ConnectionError, TimeoutError) as error:
         raise HTTPException(status_code=503, detail=f"MQTT publish failed: {error}") from error
     return {
@@ -46,9 +44,9 @@ def send_command(
 
 @router.get("/commands")
 def list_command_acks(
+    store: Annotated[SQLiteStore, Depends(get_store)],
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
     device_id: str | None = None,
-    store: SQLiteStore = Depends(get_store),
 ) -> list[dict]:
     """List the latest command acknowledgements."""
     return store.list_commands(device_id=device_id, limit=limit)
