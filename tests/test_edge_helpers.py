@@ -2,6 +2,7 @@
 
 import asyncio
 import csv
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -123,10 +124,12 @@ def test_remote_command_is_processed_off_mqtt_callback_thread(tmp_path: Path) ->
     )
     agent = EdgeAgent(settings)
     published: list[tuple[str, CommandAck, int]] = []
+    published_event = threading.Event()
 
     class FakeMQTT:
         def publish(self, topic: str, payload: CommandAck, qos: int) -> None:
             published.append((topic, payload, qos))
+            published_event.set()
 
     async def process_command() -> None:
         agent.mqtt = FakeMQTT()
@@ -134,7 +137,7 @@ def test_remote_command_is_processed_off_mqtt_callback_thread(tmp_path: Path) ->
         agent._command_lock = asyncio.Lock()
         command = b'{"command":"set_inference","parameters":{"confidence":0.4}}'
         agent._on_command("unused/topic", command)
-        await asyncio.sleep(0.1)
+        assert await asyncio.to_thread(published_event.wait, 3)
 
     asyncio.run(process_command())
 
