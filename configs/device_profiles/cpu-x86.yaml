@@ -1,0 +1,6 @@
+name: cpu-x86
+model: yolo26n.pt
+format: onnx
+imgsz: 640
+half: false
+int8: false

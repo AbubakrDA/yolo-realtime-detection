@@ -1,0 +1,26 @@
+site: local
+device_id: edge-local-01
+mqtt_host: localhost
+mqtt_port: 1883
+mqtt_tls: false
+model_path: yolo26n.pt
+inference:
+  model_path: yolo26n.pt
+  confidence: 0.25
+  iou: 0.45
+  imgsz: 640
+  device: auto
+  max_det: 300
+  tracking: true
+  tracker: bytetrack
+cameras:
+  - id: camera-0
+    source: 0
+rules_path: configs/rules.example.yaml
+offline_db: results/iot/offline.sqlite
+heartbeat_seconds: 10
+reconnect_seconds: 3
+alert_snapshot_max_bytes: 350000
+mode: edge-only
+hybrid_confidence_threshold: 0.25
+max_frame_width: 1920

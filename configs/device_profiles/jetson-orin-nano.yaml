@@ -1,0 +1,6 @@
+name: jetson-orin-nano
+model: yolo26n.pt
+format: engine
+imgsz: 640
+half: true
+int8: false

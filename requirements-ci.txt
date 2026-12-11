@@ -1,12 +1,12 @@
 # Lean CPU test environment: model loading is mocked; no checkpoint or torch download.
-numpy==2.5.5
+numpy==2.2.6
 opencv-python-headless==5.1.0.95
 pandas==3.1.2
 PyYAML==6.0.4
 pydantic==2.14.4
 pydantic-settings==2.16.4
 loguru==0.8.0
-av==19.0.2
+av==18.0.0
 pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.17.7

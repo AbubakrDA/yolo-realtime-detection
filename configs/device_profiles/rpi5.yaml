@@ -1,0 +1,6 @@
+name: rpi5
+model: yolo26n.pt
+format: ncnn
+imgsz: 416
+half: false
+int8: false

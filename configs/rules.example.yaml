@@ -1,0 +1,58 @@
+rules:
+  - id: loading-zone-intrusion
+    name: Loading zone intrusion
+    type: zone_intrusion
+    enabled: true
+    camera_ids: [camera-0]
+    classes: [person]
+    polygon:
+      - [120, 80]
+      - [520, 80]
+      - [520, 420]
+      - [120, 420]
+    severity: warning
+    cooldown_seconds: 15
+    debounce_frames: 2
+  - id: doorway-counter
+    name: Doorway line crossing
+    type: line_crossing
+    enabled: true
+    camera_ids: [camera-0]
+    classes: [person]
+    line:
+      - [320, 100]
+      - [320, 440]
+    severity: info
+    cooldown_seconds: 0
+  - id: queue-dwell
+    name: Queue dwell time
+    type: dwell_time
+    enabled: false
+    camera_ids: [camera-0]
+    classes: [person]
+    polygon:
+      - [20, 200]
+      - [250, 200]
+      - [250, 460]
+      - [20, 460]
+    duration_seconds: 20
+    cooldown_seconds: 30
+  - id: restricted-loitering
+    name: Restricted area loitering
+    type: loitering
+    enabled: false
+    classes: [person]
+    polygon:
+      - [480, 40]
+      - [620, 40]
+      - [620, 180]
+      - [480, 180]
+    duration_seconds: 10
+    severity: critical
+  - id: crowd-threshold
+    name: Crowd threshold
+    type: class_count
+    enabled: false
+    classes: [person]
+    threshold: 8
+    cooldown_seconds: 60
