@@ -32,14 +32,14 @@ flowchart LR
         MQTT --> Ingest[Ingest service]
         Ingest --> SQLite[(SQLite query index)]
         Ingest --> Influx[(InfluxDB 2.x)]
-        SQLite --> API[FastAPI control plane]
+        SQLite --> API[FastAPI + API key + rate limit]
         API --> Dashboard[Streamlit fleet pages 6–9]
         Influx --> Grafana[Grafana]
         Edge --> Alerts[Telegram / SMTP / webhook]
         Dashboard -->|config, model, rules, restart commands| API
         MQTT -->|command acknowledgements| Ingest
         API -->|MQTT commands| MQTT
-        API[FastAPI + API key + rate limit] --> CloudYOLO[Optional cloud-offload YOLO]
+        API --> CloudYOLO[Optional cloud-offload YOLO]
     end
 ```
 

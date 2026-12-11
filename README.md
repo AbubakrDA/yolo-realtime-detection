@@ -136,14 +136,14 @@ flowchart LR
         MQTT --> Ingest[Ingest service]
         Ingest --> SQLite[(SQLite query index)]
         Ingest --> Influx[(InfluxDB 2.x)]
-        SQLite --> API[FastAPI control plane]
+        SQLite --> API[FastAPI + API key + rate limit]
         API --> Dashboard[Streamlit fleet pages 6–9]
         Influx --> Grafana[Grafana]
         Edge --> Alerts[Telegram / SMTP / webhook]
         Dashboard -->|config / OTA / rules commands| API
         MQTT -->|command acknowledgements| Ingest
         API -->|MQTT commands| MQTT
-        API[FastAPI + API key + rate limit] --> Cloud[Optional cloud inference]
+        API --> Cloud[Optional cloud inference]
     end
 ```
 
